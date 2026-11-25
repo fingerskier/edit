@@ -51,6 +51,8 @@ const CODE_KEYS: Record<string, string> = {
   Slash: '/', Backslash: '\\', BracketLeft: '[', BracketRight: ']', Equal: '=', Minus: '-',
   Comma: ',', Period: '.', Semicolon: ';', Quote: "'", Backquote: '`', Space: 'space',
   NumpadAdd: 'numpad_add', NumpadSubtract: 'numpad_subtract', NumpadEnter: 'enter',
+  // With Shift held, WebKitGTK reports the Tab key's `key` as `ISO_Left_Tab`.
+  Tab: 'tab',
 };
 const NAMED_KEYS: Record<string, string> = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',

@@ -27,6 +27,9 @@ test('keyboard events map to the same form, by physical key', () => {
   assert.equal(pressFromEvent(ev('?', 'Slash', { ctrlKey: true, shiftKey: true })), 'ctrl+shift+/');
   assert.equal(pressFromEvent(ev('ArrowUp', 'ArrowUp', { altKey: true })), 'alt+up');
   assert.equal(pressFromEvent(ev('+', 'Equal', { ctrlKey: true, shiftKey: true })), 'ctrl+shift+=');
+  // WebKitGTK names Shift+Tab `ISO_Left_Tab`; the physical key decides.
+  assert.equal(pressFromEvent(ev('ISO_Left_Tab', 'Tab', { ctrlKey: true, shiftKey: true })), 'ctrl+shift+tab');
+  assert.equal(pressFromEvent(ev('Tab', 'Tab', { ctrlKey: true })), 'ctrl+tab');
   assert.equal(pressFromEvent(ev('F2', 'F2')), 'f2');
   assert.equal(pressFromEvent(ev('Control', 'ControlLeft', { ctrlKey: true })), null);
   assert.equal(pressFromEvent(ev('Tab', 'Tab', { ctrlKey: true })), 'ctrl+tab');
