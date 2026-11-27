@@ -142,6 +142,17 @@ async fn open_url(url: String) -> R<()> {
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(err)
 }
 
+/// True for the pages the app itself is served from: `tauri://localhost`, or
+/// `http(s)://tauri.localhost` on Windows, plus the dev server in debug builds.
+fn is_app_url(scheme: &str, host: Option<&str>, debug: bool) -> bool {
+    match (scheme, host) {
+        ("tauri", Some("localhost")) => true,
+        ("http" | "https", Some("tauri.localhost")) => true,
+        ("http", Some("localhost")) => debug,
+        _ => false,
+    }
+}
+
 #[tauri::command]
 async fn read_data_url(path: String) -> R<String> {
     fsops::read_data_url(Path::new(&path))
@@ -359,6 +370,13 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // The window only ever shows the app itself. Whatever a document or a
+        // plugin gets clicked, the webview does not leave for another page.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard")
+                .on_navigation(|_webview, url| is_app_url(url.scheme(), url.host_str(), cfg!(debug_assertions)))
+                .build(),
+        )
         .manage(AppState {
             watching: Mutex::new(Watching::default()),
             windows: Mutex::new(HashMap::from([(
@@ -464,4 +482,21 @@ fn main() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_app_url;
+
+    #[test]
+    fn the_window_stays_on_the_app() {
+        assert!(is_app_url("tauri", Some("localhost"), false));
+        assert!(is_app_url("http", Some("tauri.localhost"), false));
+        assert!(is_app_url("https", Some("tauri.localhost"), false));
+        assert!(is_app_url("http", Some("localhost"), true));
+        assert!(!is_app_url("http", Some("localhost"), false));
+        assert!(!is_app_url("https", Some("example.com"), true));
+        assert!(!is_app_url("file", None, true));
+        assert!(!is_app_url("tauri", Some("evil"), true));
+    }
 }

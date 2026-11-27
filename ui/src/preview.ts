@@ -29,6 +29,9 @@ export interface PreviewProvider {
 
 export type PreviewMode = 'off' | 'full' | 'side';
 
+/** Prefix of every id inside the Markdown preview; `#usage` scrolls to `user-content-usage`. */
+export const ID_PREFIX = 'user-content-';
+
 export function extensionOf(name: string): string {
   const base = name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
   const dot = base.lastIndexOf('.');

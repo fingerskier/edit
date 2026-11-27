@@ -456,7 +456,10 @@ async function boot(): Promise<void> {
 
   reg('workbench.action.toggleSidebarVisibility', 'View: Toggle Sidebar Visibility', () => explorer.setVisible(!explorer.visible));
   reg('workbench.view.explorer', 'View: Focus Explorer', () => explorer.focus());
-  reg('workbench.action.focusFirstEditorGroup', 'View: Focus Editor', () => wb.view.focus());
+  reg('workbench.action.focusFirstEditorGroup', 'View: Focus Editor', () => {
+    wb.showEditor();
+    wb.view.focus();
+  });
   reg('workbench.files.action.refreshFilesExplorer', 'Explorer: Refresh', () => explorer.refresh());
   reg('workbench.files.action.showActiveFileInExplorer', 'Explorer: Reveal Active File', () => (wb.active?.path ? explorer.reveal(wb.active.path) : undefined));
   const zoom = (delta: number | null) => () => {
@@ -558,9 +561,14 @@ async function boot(): Promise<void> {
   reg('redo', 'Redo', cm(redo));
   reg('cursorUndo', 'Cursor Undo', cm(undoSelection));
   reg('editor.action.selectAll', 'Select All', cm(selectAll));
-  reg('actions.find', 'Find', cm(openSearchPanel));
+  // Find works on the text, so it brings the text back from a full preview.
+  reg('actions.find', 'Find', () => {
+    wb.showEditor();
+    return wb.active ? openSearchPanel(wb.view) : false;
+  });
   reg('editor.action.startFindReplaceAction', 'Replace', () => {
     if (!wb.active) return false;
+    wb.showEditor();
     openSearchPanel(wb.view);
     wb.view.dom.querySelector<HTMLInputElement>('.cm-search input[name=replace]')?.focus();
     return true;

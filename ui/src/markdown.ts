@@ -3,9 +3,18 @@
 
 import MarkdownIt from 'markdown-it';
 import DOMPurify from 'dompurify';
-import { slugify, type PreviewContext, type PreviewProvider } from './preview.ts';
+import { ID_PREFIX, slugify, type PreviewContext, type PreviewProvider } from './preview.ts';
 
 const md = new MarkdownIt({ html: true, linkify: true });
+
+const purify = DOMPurify();
+// The app's own class names must not be usable from a document either. Only
+// the class naming a code block's language is kept.
+purify.addHook('uponSanitizeAttribute', (_node, data) => {
+  if (data.attrName !== 'class') return;
+  data.attrValue = data.attrValue.split(/\s+/).filter((c) => /^language-[\w+#.-]+$/.test(c)).join(' ');
+  if (!data.attrValue) data.keepAttr = false;
+});
 
 /**
  * Markdown may carry raw HTML, and the page it lands in can reach the whole
@@ -13,12 +22,16 @@ const md = new MarkdownIt({ html: true, linkify: true });
  * forms, and no styling that could draw over the rest of the window.
  */
 function sanitize(html: string): DocumentFragment {
-  return DOMPurify.sanitize(html, {
+  return purify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     USE_PROFILES: { html: true },
-    FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'option', 'dialog', 'nav'],
-    FORBID_ATTR: ['style', 'srcset', 'action', 'formaction', 'autofocus', 'contenteditable', 'tabindex'],
+    // Image maps are links that are not `<a>`; nothing here needs them.
+    FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'option', 'dialog', 'nav', 'map', 'area'],
+    FORBID_ATTR: ['style', 'srcset', 'usemap', 'ismap', 'action', 'formaction', 'autofocus', 'contenteditable', 'tabindex'],
     ALLOW_DATA_ATTR: false,
+    // `id` and `name` get the ID_PREFIX, so a document cannot take the id of
+    // a part of the app (and with it that part's styling and position).
+    SANITIZE_NAMED_PROPS: true,
   });
 }
 
@@ -46,7 +59,7 @@ function headingIds(root: DocumentFragment): void {
     if (!base) continue;
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
-    heading.id = n ? `${base}-${n}` : base;
+    heading.id = ID_PREFIX + (n ? `${base}-${n}` : base);
   }
 }
 

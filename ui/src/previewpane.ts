@@ -2,8 +2,12 @@
 // local images, and decides what a click on a link does.
 
 import type { App } from './app.ts';
-import { resolveLink, type PreviewContext, type PreviewProvider } from './preview.ts';
+import { ID_PREFIX, resolveLink, type PreviewContext, type PreviewProvider } from './preview.ts';
+import { basename } from './paths.ts';
 import { errorText, toast } from './ui.ts';
+
+/** Everything a click can follow somewhere. */
+const LINKS = 'a, area';
 
 export class PreviewPane {
   private serial = 0;
@@ -15,7 +19,7 @@ export class PreviewPane {
     el.addEventListener('click', (e) => this.onClick(e));
     // A middle click must not navigate the window away from the app either.
     el.addEventListener('auxclick', (e) => {
-      if ((e.target as HTMLElement).closest?.('a')) e.preventDefault();
+      if ((e.target as HTMLElement).closest?.(LINKS)) e.preventDefault();
     });
   }
 
@@ -80,7 +84,7 @@ export class PreviewPane {
   }
 
   private onClick(e: MouseEvent): void {
-    const a = (e.target as HTMLElement).closest?.('a');
+    const a = (e.target as HTMLElement).closest?.(LINKS);
     if (!a || !this.el.contains(a)) return;
     // Never let the webview itself follow a link: it would replace the app.
     e.preventDefault();
@@ -91,15 +95,19 @@ export class PreviewPane {
   }
 
   private scrollTo(id: string): void {
-    const el = this.el.querySelector(`#${CSS.escape(id)}, a[name="${CSS.escape(id)}"]`);
-    el?.scrollIntoView({ block: 'start' });
+    const find = (name: string) => this.el.querySelector(`#${CSS.escape(name)}, a[name="${CSS.escape(name)}"]`);
+    (find(ID_PREFIX + id) ?? find(id))?.scrollIntoView({ block: 'start' });
   }
 
   private async openFile(path: string): Promise<void> {
     try {
       const stat = await this.app.backend.stat(path);
-      if (stat.kind === 'file') await this.app.openPath(path);
-      else if (stat.kind === 'dir') await this.app.backend.reveal(path);
+      // A link may only open text in the editor. It must never hand a file to
+      // the system to open: that would let a document start a program.
+      if (stat.kind === 'file') {
+        const tab = await this.app.workbench.openFile(path, { external: false });
+        if (!tab) toast(`${basename(path)} is not a text file, so the link was not followed.`, 'warn');
+      } else if (stat.kind === 'dir') await this.app.backend.reveal(path);
       else toast(`${path} does not exist`, 'warn');
     } catch (e) {
       toast(errorText(e), 'error');

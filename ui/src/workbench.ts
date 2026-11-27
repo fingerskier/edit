@@ -284,7 +284,7 @@ export class Workbench {
   }
 
   /** Open a file in a tab. Non-text files are handed to the system default app. */
-  async openFile(path: string, opts: { activate?: boolean; quiet?: boolean } = {}): Promise<Tab | null> {
+  async openFile(path: string, opts: { activate?: boolean; quiet?: boolean; external?: boolean } = {}): Promise<Tab | null> {
     const existing = this.findTab(path);
     if (existing) {
       if (opts.activate !== false) this.activate(existing);
@@ -305,7 +305,7 @@ export class Workbench {
       return raced;
     }
     if (data.kind !== 'text') {
-      if (opts.quiet) return null;
+      if (opts.quiet || opts.external === false) return null;
       try {
         await this.app.backend.openExternal(path);
         toast(data.kind === 'binary'
@@ -329,8 +329,7 @@ export class Workbench {
   activate(tab: Tab): void {
     if (this.active && this.active !== tab) {
       this.active.state = this.view.state;
-      this.active.scrollTop = this.view.scrollDOM.scrollTop;
-      this.active.previewScroll = this.previewPane.el.scrollTop;
+      this.rememberScroll();
     }
     if (this.active !== tab) {
       this.active = tab;
@@ -630,6 +629,7 @@ export class Workbench {
     tab.language = desc?.name ?? 'Plain Text';
     if (tab === this.active) {
       // The language decides whether, and how, the file can be previewed.
+      this.rememberScroll();
       this.layout({ fresh: true });
       this.refreshStatus();
     }
@@ -717,6 +717,7 @@ export class Workbench {
 
   setPreview(tab: Tab, mode: PreviewMode): void {
     if (tab.preview === mode) return;
+    if (tab === this.active) this.rememberScroll();
     tab.preview = mode;
     tab.previewScroll = 0;
     if (tab !== this.active) return;
@@ -727,8 +728,24 @@ export class Workbench {
 
   /** Re-render the visible preview now, re-reading the images it shows. */
   refreshPreview(): void {
-    this.previewPane.refresh();
-    this.renderPreview();
+    if (!this.active) return;
+    // The set of providers may have changed, and with it what can be shown.
+    this.rememberScroll();
+    this.layout({ fresh: true });
+    this.refreshStatus();
+  }
+
+  /** Show the text of the active tab if a full preview is covering it. */
+  showEditor(): void {
+    if (this.active && this.previewMode(this.active) === 'full') this.setPreview(this.active, 'off');
+  }
+
+  /** Note where the active tab is scrolled. A hidden pane reports 0, which must not be kept. */
+  private rememberScroll(): void {
+    const tab = this.active;
+    if (!tab) return;
+    if (!this.editorEl.hidden) tab.scrollTop = this.view.scrollDOM.scrollTop;
+    if (!this.previewPane.el.hidden) tab.previewScroll = this.previewPane.el.scrollTop;
   }
 
   private focusActive(): void {
@@ -741,13 +758,27 @@ export class Workbench {
     const tab = this.active;
     const mode = tab ? this.previewMode(tab) : 'off';
     const wasHidden = this.editorEl.hidden;
+    const hadFocus = this.panesEl.contains(document.activeElement);
     this.panesEl.hidden = !tab;
     this.welcomeEl.hidden = !!tab;
     this.editorEl.hidden = mode === 'full';
     this.previewPane.el.hidden = mode === 'off';
     this.panesEl.dataset.preview = mode;
     this.app.context.set('previewVisible', mode !== 'off');
-    if (wasHidden && !this.editorEl.hidden) this.view.requestMeasure();
+    if (tab && wasHidden && !this.editorEl.hidden) {
+      this.view.requestMeasure();
+      const top = tab.scrollTop;
+      requestAnimationFrame(() => {
+        if (this.active === tab && !this.editorEl.hidden) this.view.scrollDOM.scrollTop = top;
+      });
+    }
+    // Hiding the pane that had the keyboard would leave it nowhere. A picker
+    // that is open now hands focus back to a hidden pane when it closes, so
+    // look again once it has.
+    if (hadFocus) this.focusActive();
+    requestAnimationFrame(() => {
+      if (this.active === tab && tab && document.activeElement === document.body) this.focusActive();
+    });
     if (mode === 'off') this.previewPane.clear();
     else if (opts.fresh) {
       this.previewPane.refresh();
