@@ -11,7 +11,9 @@ use serde::Serialize;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 const LOCK: &str = "lock";
@@ -24,6 +26,9 @@ pub struct Backups {
     _lock: File,
     adopted: AtomicBool,
     seq: AtomicU64,
+    /// Windows that have closed. Held while files change, so a write that is
+    /// still under way cannot land after its window's backups were cleared.
+    closed: Mutex<HashSet<String>>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -40,13 +45,41 @@ fn valid(part: &str) -> bool {
 impl Backups {
     /// Start a session under `root` (`<config>/backups`).
     pub fn open(root: &Path) -> R<Backups> {
+        let mut last = String::new();
+        // Between creating the lock file and locking it, another copy that is
+        // starting too may take this session for an abandoned one and remove
+        // it. Then this one is no good: start another.
+        for _ in 0..5 {
+            match Self::try_open(root) {
+                Ok(b) => return Ok(b),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    fn try_open(root: &Path) -> R<Backups> {
         let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         static SESSIONS: AtomicU64 = AtomicU64::new(0);
         let dir = root.join(format!("{}-{}-{}", std::process::id(), stamp, SESSIONS.fetch_add(1, Ordering::Relaxed)));
         fs::create_dir_all(&dir).map_err(err)?;
         let lock = File::create(dir.join(LOCK)).map_err(err)?;
         lock.try_lock().map_err(err)?;
-        Ok(Backups { root: root.to_path_buf(), dir, _lock: lock, adopted: AtomicBool::new(false), seq: AtomicU64::new(0) })
+        if !dir.join(LOCK).is_file() {
+            return Err("backup session was removed while starting".into());
+        }
+        Ok(Backups {
+            root: root.to_path_buf(),
+            dir,
+            _lock: lock,
+            adopted: AtomicBool::new(false),
+            seq: AtomicU64::new(0),
+            closed: Mutex::new(HashSet::new()),
+        })
+    }
+
+    fn guard(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.closed.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn file(&self, window: &str, id: &str) -> R<PathBuf> {
@@ -62,6 +95,10 @@ impl Backups {
             return Err("too large to back up".into());
         }
         let path = self.file(window, id)?;
+        let closed = self.guard();
+        if closed.contains(window) {
+            return Err("the window has closed".into());
+        }
         let tmp = self.dir.join(format!(".{}.tmp", self.seq.fetch_add(1, Ordering::Relaxed)));
         let written = File::create(&tmp).and_then(|mut f| {
             f.write_all(data.as_bytes())?;
@@ -75,18 +112,27 @@ impl Backups {
     }
 
     pub fn delete(&self, window: &str, id: &str) -> R<()> {
+        let _guard = self.guard();
         match fs::remove_file(self.file(window, id)?) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
             _ => Ok(()),
         }
     }
 
-    /// Drop every backup of one window: it has closed with the user's consent,
-    /// or its UI is starting afresh.
+    /// A window has closed with the user's consent: drop its backups, and
+    /// accept no more for it.
+    pub fn close(&self, window: &str) {
+        self.guard().insert(window.to_string());
+        self.clear(window);
+    }
+
+    /// Drop every backup of one window: the user chose to give up its unsaved
+    /// changes (closing it, or reloading it).
     pub fn clear(&self, window: &str) {
         if !valid(window) {
             return;
         }
+        let _guard = self.guard();
         let prefix = format!("{window}-");
         for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             if entry.file_name().to_string_lossy().starts_with(&prefix) {
@@ -95,13 +141,42 @@ impl Backups {
         }
     }
 
-    /// Take over what copies of the app that are no longer running left
-    /// behind, giving the backups to `window`. Only the first call in a
-    /// process does anything. Each backup is moved, never copied and deleted,
-    /// so a crash during this still leaves exactly one copy.
+    /// What a window's UI should reopen as it starts.
+    ///
+    /// Always: this window's own backups, which are there only if its UI went
+    /// away without the user being asked (the page was reloaded or crashed
+    /// while the process lived). They get new ids, since a fresh UI numbers
+    /// its tabs from one again.
+    ///
+    /// For the first window to ask in this process: what copies of the app
+    /// that are no longer running left behind. Each backup is moved, never
+    /// copied and deleted, so a crash during this still leaves exactly one.
     pub fn adopt(&self, window: &str) -> Vec<Adopted> {
         let mut out = Vec::new();
-        if !valid(window) || self.adopted.swap(true, Ordering::SeqCst) {
+        if !valid(window) {
+            return out;
+        }
+        let _guard = self.guard();
+        let prefix = format!("{window}-");
+        let mut own: Vec<PathBuf> = fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().is_some_and(|e| e == "json")
+                    && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
+            })
+            .collect();
+        own.sort();
+        for file in own {
+            let id = format!("r{}", self.seq.fetch_add(1, Ordering::Relaxed));
+            let Ok(target) = self.file(window, &id) else { continue };
+            if let Ok(data) = fs::rename(&file, &target).and_then(|_| fs::read_to_string(&target)) {
+                out.push(Adopted { id, data });
+            }
+        }
+        if self.adopted.swap(true, Ordering::SeqCst) {
             return out;
         }
         let mut sessions: Vec<PathBuf> = fs::read_dir(&self.root)
@@ -234,5 +309,38 @@ mod tests {
         b.clear("w10");
         b.finish();
         assert!(!b.dir.exists());
+    }
+
+    #[test]
+    fn a_reloaded_window_gets_its_own_backups_back_under_new_ids() {
+        let root = root("reload");
+        let b = Backups::open(&root).unwrap();
+        assert!(b.adopt("main").is_empty());
+        b.write("main", "t1", "still unsaved").unwrap();
+        b.write("w2", "t1", "another window").unwrap();
+        // The page reloads without the user being asked: nothing was cleared.
+        let got = b.adopt("main");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].data, "still unsaved");
+        assert_ne!(got[0].id, "t1", "a fresh UI will use t1 for a new tab");
+        assert!(!b.file("main", "t1").unwrap().exists());
+        assert_eq!(fs::read_to_string(b.file("main", &got[0].id).unwrap()).unwrap(), "still unsaved");
+        assert!(b.file("w2", "t1").unwrap().exists());
+        // A reload the user agreed to clears first, so nothing comes back.
+        b.clear("main");
+        assert!(b.adopt("main").is_empty());
+    }
+
+    #[test]
+    fn nothing_is_written_for_a_window_that_has_closed() {
+        let root = root("closed");
+        let b = Backups::open(&root).unwrap();
+        b.write("w2", "t1", "a").unwrap();
+        b.close("w2");
+        assert!(!b.file("w2", "t1").unwrap().exists());
+        // A write that was already on its way arrives late.
+        assert!(b.write("w2", "t1", "late").is_err());
+        assert!(!b.file("w2", "t1").unwrap().exists());
+        b.write("main", "t1", "other windows carry on").unwrap();
     }
 }

@@ -252,7 +252,7 @@ export class Workbench {
    * the unsaved text laid over it, so the tab is unsaved and undo leads back
    * to what is on disk.
    */
-  async restoreUnsaved(record: BackupRecord): Promise<Tab> {
+  async restoreUnsaved(record: BackupRecord, backupId: string): Promise<Tab> {
     let tab: Tab | null = null;
     let onDisk = false;
     if (record.path) {
@@ -266,16 +266,27 @@ export class Workbench {
           this.app.syncWatches();
         }
       }
+      // The file's tab cannot take this text: it is read-only now (no longer
+      // valid UTF-8), or it already holds other unsaved text, such as another
+      // window's version of the same file. The text gets a tab of its own.
+      if (tab && (tab.readOnly || tab.backupId !== undefined || this.isDirty(tab))) {
+        tab = null;
+        onDisk = false;
+      }
     }
-    tab ??= this.addTab({ path: null, title: `Untitled-${++this.untitledCount}`, content: '' });
-    if (tab.readOnly) throw new Error('read-only');
+    tab ??= this.addTab({
+      path: null,
+      title: record.path ? `${basename(record.path)} (recovered)` : `Untitled-${++this.untitledCount}`,
+      content: '',
+    });
+    tab.backupId = backupId;
     const doc = this.stateOf(tab).doc;
     if (doc.toString() !== record.content) {
       this.update(tab, { changes: { from: 0, to: doc.length, insert: record.content } });
     }
     if (tab.eol !== record.eol) this.setEol(tab, record.eol);
     // The file was changed by something else after these edits were made.
-    if (onDisk && record.mtime && tab.mtime !== record.mtime && this.isDirty(tab)) tab.conflict = true;
+    if (onDisk && this.isDirty(tab) && (record.conflict || (record.mtime && tab.mtime !== record.mtime))) tab.conflict = true;
     if (!tab.path && record.language !== 'Plain Text') void this.setLanguage(tab, record.language);
     this.refreshChrome();
     return tab;

@@ -78,11 +78,14 @@ export interface Backend {
   backupWrite(id: string, data: string): Promise<void>;
   backupDelete(id: string): Promise<void>;
   /**
-   * Called once as the window starts: drops this window's earlier backups and
-   * resolves those left behind by a run that ended unexpectedly, now owned by
-   * this window under the ids given.
+   * Called once as the window starts: resolves the backups to reopen, now
+   * owned by this window under the ids given. They are what a run that ended
+   * unexpectedly left behind, and this window's own if its page went away
+   * without the user being asked.
    */
   backupAdopt(): Promise<{ id: string; data: string }[]>;
+  /** Drop this window's backups: the user gave up its unsaved changes without closing it. */
+  backupClear(): Promise<void>;
   setTitle(title: string): void;
   clipboardRead(): Promise<string>;
   clipboardWrite(text: string): Promise<void>;
@@ -132,6 +135,7 @@ async function createTauriBackend(): Promise<Backend> {
     backupWrite: (id, data) => invoke('backup_write', { id, data }),
     backupDelete: (id) => invoke('backup_delete', { id }),
     backupAdopt: () => invoke('backup_adopt'),
+    backupClear: () => invoke('backup_clear'),
     setTitle: (title) => void invoke('set_title', { title }),
     clipboardRead: () => invoke('clipboard_read'),
     clipboardWrite: (text) => invoke('clipboard_write', { text }),

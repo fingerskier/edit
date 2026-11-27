@@ -448,7 +448,8 @@ async function boot(): Promise<void> {
   reg('workbench.action.quit', 'File: Quit', () => backend.quit());
   reg('workbench.action.reloadWindow', 'Developer: Reload Window', () => leave('Reload', 'reloading', () => {
     sessionStorage.setItem(RELOAD_KEY, JSON.stringify(currentSession()));
-    location.reload();
+    // The unsaved changes were given up just now: they must not be restored.
+    void app.backups.stop().then(() => backend.backupClear()).catch(() => undefined).then(() => location.reload());
   }));
   reg('fedit.openPath', undefined, (path: string) => app.openPath(path));
 

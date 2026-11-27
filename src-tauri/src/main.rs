@@ -296,8 +296,14 @@ async fn new_window(app: AppHandle, paths: Vec<String>) -> R<()> {
     open_window(&app, paths).map_err(err)
 }
 
+/// The backup session, started now if it could not be earlier (the config
+/// directory may have been read-only then).
 fn backups(state: &AppState) -> R<&backups::Backups> {
-    state.backups.get().ok_or_else(|| "backups are not available".to_string())
+    if let Some(b) = state.backups.get() {
+        return Ok(b);
+    }
+    let opened = backups::Backups::open(&fsops::config_dir().join("backups"))?;
+    Ok(state.backups.get_or_init(|| opened))
 }
 
 /// Keep a copy of a tab's unsaved text. `data` is the UI's own record of it.
@@ -311,13 +317,18 @@ async fn backup_delete(state: State<'_, AppState>, window: WebviewWindow, id: St
     backups(&state)?.delete(window.label(), &id)
 }
 
-/// Called by a window's UI as it starts: its earlier backups are void, and
-/// the first window to ask receives what a crashed run left behind.
+/// Called by a window's UI as it starts: resolves the unsaved tabs to reopen.
 #[tauri::command]
 async fn backup_adopt(state: State<'_, AppState>, window: WebviewWindow) -> R<Vec<backups::Adopted>> {
-    let b = backups(&state)?;
-    b.clear(window.label());
-    Ok(b.adopt(window.label()))
+    Ok(backups(&state)?.adopt(window.label()))
+}
+
+/// The user chose to give up this window's unsaved changes without closing
+/// it (Reload Window): its backups must not come back.
+#[tauri::command]
+async fn backup_clear(state: State<'_, AppState>, window: WebviewWindow) -> R<()> {
+    backups(&state)?.clear(window.label());
+    Ok(())
 }
 
 /// Close the calling window, without asking: the UI has already dealt with
@@ -326,7 +337,7 @@ async fn backup_adopt(state: State<'_, AppState>, window: WebviewWindow) -> R<Ve
 fn close_window(app: AppHandle, window: WebviewWindow) {
     // The UI saved or gave up its unsaved changes: nothing is left to recover.
     if let Some(b) = app.state::<AppState>().backups.get() {
-        b.clear(window.label());
+        b.close(window.label());
     }
     if app.webview_windows().len() <= 1 {
         app.exit(0);
@@ -421,9 +432,8 @@ fn main() {
         .setup(|app| {
             // Only now is this the copy of the app that stays: a second
             // launch has already handed its paths over and left.
-            match backups::Backups::open(&fsops::config_dir().join("backups")) {
-                Ok(b) => drop(app.state::<AppState>().backups.set(b)),
-                Err(e) => eprintln!("[fedit] unsaved text will not be backed up: {e}"),
+            if let Err(e) = backups(&app.state::<AppState>()) {
+                eprintln!("[fedit] unsaved text cannot be backed up yet: {e}");
             }
             let handle = app.handle().clone();
             let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -481,6 +491,7 @@ fn main() {
             backup_write,
             backup_delete,
             backup_adopt,
+            backup_clear,
             read_plugins,
             watch_paths,
             pick_files,

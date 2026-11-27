@@ -227,6 +227,7 @@ export function createMockBackend(): Backend {
     },
     backupWrite: async (id, data) => void (mock.backups[id] = data),
     backupDelete: async (id) => void delete mock.backups[id],
+    backupClear: async () => void (mock.backups = {}),
     backupAdopt: async () => {
       mock.backups = {};
       if (sessionStorage.getItem('fedit.mock.adopted')) return [];
