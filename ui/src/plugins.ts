@@ -11,6 +11,7 @@ import type { App } from './app.ts';
 import type { PluginSource } from './backend.ts';
 import type { Disposer } from './events.ts';
 import type { KeybindingRule } from './keybindings.ts';
+import type { PreviewProvider } from './preview.ts';
 import { errorText, toast } from './ui.ts';
 
 interface PluginModule {
@@ -80,6 +81,17 @@ export class PluginHost {
           return track(() => {
             const i = wb.extraLanguages.indexOf(desc);
             if (i >= 0) wb.extraLanguages.splice(i, 1);
+          });
+        },
+      },
+      previews: {
+        /** Register a rendered view: `{ name, languages?, extensions?, render(source, ctx) }`. */
+        register: (provider: PreviewProvider) => {
+          const dispose = wb.previews.register(provider);
+          wb.refreshPreview();
+          return track(() => {
+            dispose();
+            wb.refreshPreview();
           });
         },
       },

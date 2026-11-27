@@ -125,6 +125,37 @@ ctx.languages.register({
 });
 ```
 
+### `ctx.previews`
+
+Add a rendered view for a kind of file. It is then shown by **View: Toggle
+Preview** (`Ctrl+Shift+V`) and **Toggle Preview to the Side** (`Ctrl+K V`), and
+re-rendered as the text changes.
+
+```js
+ctx.previews.register({
+  name: 'CSV',
+  extensions: ['csv'],          // and/or languages: ['Some Language Mode']
+  render(text, info) {          // info.path (or null), info.language
+    const table = document.createElement('table');
+    for (const line of text.trim().split('\n')) {
+      const row = table.insertRow();
+      for (const cell of line.split(',')) row.insertCell().textContent = cell;
+    }
+    return table;               // a DOM node, or a string of HTML; may be a promise
+  },
+});
+```
+
+A file's extension is matched first, then its language mode; the latest
+registration wins, so a plugin can replace the built-in Markdown preview.
+
+A string you return is inserted as HTML **as it is**. The file being previewed
+may come from anyone, so never paste its text into that string unescaped:
+build DOM nodes and set `textContent`, as above, or escape it yourself.
+`info.highlight(code, language)` resolves highlighted HTML for a code sample
+(or `null` for an unknown language). Links and images in the page behave as in
+the Markdown preview.
+
 ### `ctx.fs`
 
 ```js

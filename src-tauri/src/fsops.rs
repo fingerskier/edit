@@ -90,6 +90,39 @@ pub fn read_file(path: &Path) -> R<FileData> {
     Ok(FileData { kind: "text", content: Some(content), lossy, mtime, size })
 }
 
+const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// An image file as a `data:` URL, for a preview to show. Only image types:
+/// this is not a way to read arbitrary files as text.
+pub fn read_data_url(path: &Path) -> R<String> {
+    use base64::Engine;
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "avif" => "image/avif",
+        _ => return Err(format!("{} is not an image", path.display())),
+    };
+    let meta = fs::metadata(path).map_err(err)?;
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err(format!("{} is too large to preview", path.display()));
+    }
+    let bytes = fs::read(path).map_err(err)?;
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+/// True for the addresses a preview may hand to the system: web and mail.
+pub fn is_web_url(url: &str) -> bool {
+    let lower = url.trim_start().to_ascii_lowercase();
+    (lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:"))
+        && !url.chars().any(|c| c.is_control())
+}
+
 /// Write through a temp file in the same directory and rename over the target,
 /// so a crash mid-write never leaves a truncated file. Symlinks are followed
 /// and the existing file's permissions are kept.
@@ -620,5 +653,28 @@ mod tests {
         let got = fs::read_to_string(&file).unwrap();
         assert_eq!(got.len(), 200_000);
         assert!(got.chars().all(|c| c == got.chars().next().unwrap()), "content from two writers was mixed");
+    }
+
+    #[test]
+    fn data_urls_are_for_images_only() {
+        let dir = tmp("dataurl");
+        let png = dir.join("a.PNG");
+        fs::write(&png, [1u8, 2, 3]).unwrap();
+        assert_eq!(read_data_url(&png).unwrap(), "data:image/png;base64,AQID");
+        let text = dir.join("secret.txt");
+        fs::write(&text, "x").unwrap();
+        assert!(read_data_url(&text).is_err());
+        assert!(read_data_url(&dir.join("missing.png")).is_err());
+    }
+
+    #[test]
+    fn only_web_and_mail_addresses_open() {
+        assert!(is_web_url("https://example.com/a?b#c"));
+        assert!(is_web_url("HTTP://example.com"));
+        assert!(is_web_url("mailto:someone@example.com"));
+        assert!(!is_web_url("file:///etc/passwd"));
+        assert!(!is_web_url("/usr/bin/true"));
+        assert!(!is_web_url("javascript:alert(1)"));
+        assert!(!is_web_url("https://example.com/\nfoo"));
     }
 }

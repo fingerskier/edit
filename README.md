@@ -21,6 +21,10 @@ fedit ~/Projects/site            # …or a folder
 - **Directory tree** you can hide (`Ctrl+B`): open, create, rename, move to
   trash, reveal in the file manager, copy path. It follows changes made by
   other programs.
+- **Rendered preview** of Markdown (`Ctrl+Shift+V`, or `Ctrl+K V` to see it
+  beside the text): it updates as you type, shows tables, task lists, images
+  and highlighted code, and its links open in your browser or in Fedit.
+  Plugins can add previews for other formats.
 - **Remembers** recent files and folders (`Ctrl+R`) and restores the last
   session: folder, open tabs, expanded folders, sidebar, zoom.
 - **Non-text files** (images, PDFs, archives…) open in the system default app
@@ -109,6 +113,8 @@ The defaults follow VS Code on Linux and Windows; on macOS, `Ctrl` becomes `Cmd`
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 | `Ctrl+,` | Settings |
 | `Ctrl+K Ctrl+S` | Keyboard shortcuts |
+| `Ctrl+Shift+V` | Toggle the rendered preview |
+| `Ctrl+K V` | Toggle the preview beside the text |
 | `Ctrl+Shift+N` | New window |
 | `Ctrl+Shift+W` | Close window |
 | `Ctrl+Q` | Quit (closes every window) |
@@ -170,6 +176,21 @@ settings.json      keybindings.json      state.json (recent files, session)
 plugins/           bin/ (downloaded app binaries)
 ```
 
+## Preview
+
+`Ctrl+Shift+V` swaps a Markdown file's text for the rendered page, and again to
+go back; `Ctrl+K V` shows the page beside the text and follows what you type,
+saved or not. **Preview** in the status bar does the same with the mouse, and
+appears only for files that can be previewed. Each tab remembers its own mode.
+
+In the page, a web link opens in your browser, a link to another file opens it
+in Fedit, and a `#heading` link scrolls. Images load from disk, relative to the
+file; after changing one, run **View: Refresh Preview**.
+
+HTML inside a Markdown file is shown, but cleaned first: scripts, event
+handlers, forms and inline styles are removed, so opening someone else's file
+cannot run anything.
+
 ## Plugins
 
 Drop a `.js` file into the `plugins` folder (**Plugins: Open Plugins Folder**),
@@ -191,7 +212,7 @@ with full access to your files, so install only ones you trust.
 
 ## Limits
 
-- One folder per window, no split panes. Tabs cannot be moved between windows.
+- One folder per window, no split panes (the side preview is the one exception). Tabs cannot be moved between windows.
 - Files are read and written as UTF-8. A file that is not valid UTF-8 opens
   read-only so it cannot be damaged.
 - No language servers: no completion, diagnostics, or go-to-definition.

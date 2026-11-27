@@ -434,6 +434,9 @@ async function boot(): Promise<void> {
   reg('workbench.action.closeActiveEditor', 'View: Close Editor', () => (wb.active ? wb.close(wb.active) : closeWindow()));
   reg('workbench.action.closeAllEditors', 'View: Close All Editors', () => wb.closeAll());
   reg('workbench.action.reopenClosedEditor', 'View: Reopen Closed Editor', () => wb.reopenClosed());
+  reg('workbench.action.togglePreview', 'View: Toggle Preview', () => wb.togglePreview('full'));
+  reg('workbench.action.togglePreviewToSide', 'View: Toggle Preview to the Side', () => wb.togglePreview('side'));
+  reg('workbench.action.refreshPreview', 'View: Refresh Preview', () => wb.refreshPreview());
   reg('workbench.action.nextEditor', 'View: Open Next Editor', () => wb.cycle(1));
   reg('workbench.action.previousEditor', 'View: Open Previous Editor', () => wb.cycle(-1));
   for (let n = 1; n <= 9; n++) reg(`workbench.action.openEditorAtIndex${n}`, undefined, () => wb.activateIndex(n - 1));

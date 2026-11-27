@@ -64,6 +64,10 @@ export interface Backend {
   rename(from: string, to: string): Promise<void>;
   trash(path: string): Promise<void>;
   openExternal(path: string): Promise<void>;
+  /** Open a web or mail address in the system's default app. */
+  openUrl(url: string): Promise<void>;
+  /** An image file as a `data:` URL, for showing it in a preview. */
+  readDataUrl(path: string): Promise<string>;
   reveal(path: string): Promise<void>;
   readPlugins(load: string[]): Promise<PluginSource[]>;
   watch(paths: string[]): Promise<void>;
@@ -108,6 +112,8 @@ async function createTauriBackend(): Promise<Backend> {
     rename: (from, to) => invoke('rename_path', { from, to }),
     trash: (path) => invoke('trash_path', { path }),
     openExternal: (path) => invoke('open_external', { path }),
+    openUrl: (url) => invoke('open_url', { url }),
+    readDataUrl: (path) => invoke('read_data_url', { path }),
     reveal: (path) => invoke('reveal_path', { path }),
     readPlugins: (load) => invoke('read_plugins', { load }),
     watch: (paths) => invoke('watch_paths', { paths }),

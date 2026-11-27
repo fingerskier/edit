@@ -132,6 +132,21 @@ async fn open_external(path: String) -> R<()> {
     tauri_plugin_opener::open_path(path, None::<&str>).map_err(err)
 }
 
+/// Open a link from a preview. Only web and mail addresses: anything else a
+/// document names (a program, a file, another app's scheme) is refused.
+#[tauri::command]
+async fn open_url(url: String) -> R<()> {
+    if !fsops::is_web_url(&url) {
+        return Err(format!("refusing to open {url}"));
+    }
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(err)
+}
+
+#[tauri::command]
+async fn read_data_url(path: String) -> R<String> {
+    fsops::read_data_url(Path::new(&path))
+}
+
 #[tauri::command]
 async fn reveal_path(path: String) -> R<()> {
     tauri_plugin_opener::reveal_item_in_dir(path).map_err(err)
@@ -405,6 +420,8 @@ fn main() {
             trash_path,
             open_external,
             reveal_path,
+            open_url,
+            read_data_url,
             read_plugins,
             watch_paths,
             pick_files,

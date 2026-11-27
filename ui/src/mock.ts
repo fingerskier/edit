@@ -65,6 +65,8 @@ export function createMockBackend(): Backend {
   const mock = {
     fs,
     opened: [] as string[],
+    urls: [] as string[],
+    images: [] as string[],
     revealed: [] as string[],
     trashed: [] as string[],
     watched: [] as string[],
@@ -193,6 +195,13 @@ export function createMockBackend(): Backend {
       changed(path);
     },
     openExternal: async (path) => void mock.opened.push(path),
+    openUrl: async (url) => void mock.urls.push(url),
+    readDataUrl: async (path) => {
+      if (!fs.files[path]) fail(`No such file: ${path}`);
+      mock.images.push(path);
+      // A 1×1 transparent GIF stands in for every image.
+      return 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+    },
     reveal: async (path) => void mock.revealed.push(path),
     readPlugins: async () => seed.plugins ?? [],
     watch: async (paths) => void (mock.watched = paths),

@@ -13,12 +13,15 @@ import {
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { languages } from '@codemirror/language-data';
+import { classHighlighter, highlightTree } from '@lezer/highlight';
 import { oneDark } from '@codemirror/theme-one-dark';
 import type { App } from './app.ts';
 import { basename, dirname } from './paths.ts';
 import { detectIndentation } from './settings.ts';
 import { errorText, escapeHtml, toast } from './ui.ts';
 import { formatKey, keyForCommand } from './keybindings.ts';
+import { PreviewRegistry, type PreviewMode, type PreviewProvider } from './preview.ts';
+import { PreviewPane } from './previewpane.ts';
 
 export interface Tab {
   id: number;
@@ -36,6 +39,9 @@ export interface Tab {
   scrollTop: number;
   language: string;
   indent: { insertSpaces: boolean; tabSize: number };
+  /** Whether a rendered view is shown instead of (`full`) or beside (`side`) the text. */
+  preview: PreviewMode;
+  previewScroll: number;
 }
 
 const languageC = new Compartment();
@@ -79,6 +85,9 @@ export class Workbench {
   readonly view: EditorView;
   /** Extra language descriptions contributed by plugins, checked first. */
   readonly extraLanguages: LanguageDescription[] = [];
+  /** What can be rendered: Markdown built in, more from plugins. */
+  readonly previews = new PreviewRegistry();
+  readonly previewPane: PreviewPane;
 
   private nextId = 1;
   private untitledCount = 0;
@@ -86,6 +95,9 @@ export class Workbench {
   private pluginExtensions: Extension[] = [];
   private autosaveTimer: number | undefined;
   private tabsEl = document.getElementById('tabs')!;
+  private panesEl = document.getElementById('panes')!;
+  private previewTimer: number | undefined;
+  private previewItem;
   private editorEl = document.getElementById('editor')!;
   private welcomeEl = document.getElementById('welcome')!;
   private cursorItem;
@@ -96,13 +108,24 @@ export class Workbench {
 
   constructor(private app: App) {
     this.view = new EditorView({ parent: this.editorEl, state: EditorState.create({ doc: '' }) });
-    this.editorEl.hidden = true;
+    this.previewPane = new PreviewPane(app, document.getElementById('preview')!);
+    this.panesEl.hidden = true;
+    this.previewPane.el.hidden = true;
+    this.previews.register({
+      name: 'Markdown',
+      languages: ['Markdown'],
+      extensions: ['md', 'markdown', 'mdown', 'mkd'],
+      render: async (source, ctx) => (await import('./markdown.ts')).markdownPreview(source, ctx),
+    });
+    // Beside the text, the preview follows the editor's scroll position.
+    this.view.scrollDOM.addEventListener('scroll', () => this.syncPreviewScroll(), { passive: true });
 
     const status = app.status;
     this.noticeItem = status.createItem({ align: 'left', priority: 100 });
     this.cursorItem = status.createItem({ align: 'right', priority: 1, tooltip: 'Go to Line', onClick: () => void app.commands.execute('workbench.action.gotoLine') });
     this.indentItem = status.createItem({ align: 'right', priority: 2, tooltip: 'Change Indentation', onClick: () => void app.commands.execute('editor.action.changeIndentation') });
     this.eolItem = status.createItem({ align: 'right', priority: 3, tooltip: 'Change End of Line Sequence', onClick: () => void app.commands.execute('workbench.action.editor.changeEOL') });
+    this.previewItem = status.createItem({ align: 'right', priority: 5, tooltip: 'Toggle Preview', onClick: () => void app.commands.execute('workbench.action.togglePreview') });
     this.languageItem = status.createItem({ align: 'right', priority: 4, tooltip: 'Change Language Mode', onClick: () => void app.commands.execute('workbench.action.editor.changeLanguageMode') });
 
     this.tabsEl.addEventListener('mousedown', (e) => {
@@ -237,6 +260,8 @@ export class Workbench {
       scrollTop: 0,
       language: 'Plain Text',
       indent,
+      preview: 'off',
+      previewScroll: 0,
     };
     this.tabs.push(tab);
     this.detectLanguage(tab);
@@ -305,6 +330,7 @@ export class Workbench {
     if (this.active && this.active !== tab) {
       this.active.state = this.view.state;
       this.active.scrollTop = this.view.scrollDOM.scrollTop;
+      this.active.previewScroll = this.previewPane.el.scrollTop;
     }
     if (this.active !== tab) {
       this.active = tab;
@@ -314,9 +340,8 @@ export class Workbench {
         if (this.active === tab) this.view.scrollDOM.scrollTop = top;
       });
     }
-    this.editorEl.hidden = false;
-    this.welcomeEl.hidden = true;
-    this.view.focus();
+    this.layout({ fresh: true });
+    this.focusActive();
     this.refreshChrome();
     this.app.events.emit('editor:activated', { path: tab.path });
     this.app.saveState();
@@ -365,8 +390,7 @@ export class Workbench {
         this.activate(next);
       } else {
         this.view.setState(EditorState.create({ doc: '' }));
-        this.editorEl.hidden = true;
-        this.welcomeEl.hidden = false;
+        this.layout();
         this.renderWelcome();
       }
     }
@@ -486,6 +510,7 @@ export class Workbench {
 
   private onDocChanged(): void {
     this.refreshChrome();
+    this.schedulePreview();
     const s = this.app.settings;
     if (s['files.autoSave'] !== 'afterDelay') return;
     clearTimeout(this.autosaveTimer);
@@ -603,7 +628,11 @@ export class Workbench {
 
   private async applyLanguage(tab: Tab, desc: LanguageDescription | null): Promise<void> {
     tab.language = desc?.name ?? 'Plain Text';
-    if (tab === this.active) this.refreshStatus();
+    if (tab === this.active) {
+      // The language decides whether, and how, the file can be previewed.
+      this.layout({ fresh: true });
+      this.refreshStatus();
+    }
     let extension: Extension = [];
     if (desc) {
       try {
@@ -656,11 +685,118 @@ export class Workbench {
 
   gotoLine(line: number, column = 1): void {
     if (!this.active) return;
+    if (this.previewMode(this.active) === 'full') this.setPreview(this.active, 'off');
     const doc = this.view.state.doc;
     const info = doc.line(Math.max(1, Math.min(doc.lines, Math.round(line) || 1)));
     const pos = Math.min(info.to, info.from + Math.max(0, column - 1));
     this.view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
     this.view.focus();
+  }
+
+  // ----- preview -----------------------------------------------------------
+
+  previewProvider(tab: Tab): PreviewProvider | undefined {
+    return this.previews.find({ name: tab.path ?? tab.title, language: tab.language });
+  }
+
+  /** The mode in effect: a tab asked to preview something that cannot be shows its text. */
+  previewMode(tab: Tab): PreviewMode {
+    return this.previewProvider(tab) ? tab.preview : 'off';
+  }
+
+  /** Switch the active tab's preview on in `mode`, or off again if it is already in that mode. */
+  togglePreview(mode: 'full' | 'side'): void {
+    const tab = this.active;
+    if (!tab) return;
+    if (!this.previewProvider(tab)) {
+      toast(`No preview is available for ${tab.language} files.`, 'warn');
+      return;
+    }
+    this.setPreview(tab, tab.preview === mode ? 'off' : mode);
+  }
+
+  setPreview(tab: Tab, mode: PreviewMode): void {
+    if (tab.preview === mode) return;
+    tab.preview = mode;
+    tab.previewScroll = 0;
+    if (tab !== this.active) return;
+    this.layout({ fresh: true });
+    this.focusActive();
+    this.refreshStatus();
+  }
+
+  /** Re-render the visible preview now, re-reading the images it shows. */
+  refreshPreview(): void {
+    this.previewPane.refresh();
+    this.renderPreview();
+  }
+
+  private focusActive(): void {
+    if (this.active && this.previewMode(this.active) === 'full') this.previewPane.el.focus();
+    else this.view.focus();
+  }
+
+  /** Show the panes the active tab calls for. `fresh` re-renders the preview from scratch. */
+  private layout(opts: { fresh?: boolean } = {}): void {
+    const tab = this.active;
+    const mode = tab ? this.previewMode(tab) : 'off';
+    const wasHidden = this.editorEl.hidden;
+    this.panesEl.hidden = !tab;
+    this.welcomeEl.hidden = !!tab;
+    this.editorEl.hidden = mode === 'full';
+    this.previewPane.el.hidden = mode === 'off';
+    this.panesEl.dataset.preview = mode;
+    this.app.context.set('previewVisible', mode !== 'off');
+    if (wasHidden && !this.editorEl.hidden) this.view.requestMeasure();
+    if (mode === 'off') this.previewPane.clear();
+    else if (opts.fresh) {
+      this.previewPane.refresh();
+      this.renderPreview(tab!.previewScroll);
+    }
+  }
+
+  private schedulePreview(): void {
+    if (!this.active || this.previewMode(this.active) === 'off') return;
+    clearTimeout(this.previewTimer);
+    this.previewTimer = window.setTimeout(() => this.renderPreview(), 150);
+  }
+
+  /** Render the active tab's preview; `scrollTo` restores a remembered position. */
+  private renderPreview(scrollTo?: number): void {
+    clearTimeout(this.previewTimer);
+    const tab = this.active;
+    const provider = tab && this.previewProvider(tab);
+    if (!tab || !provider || tab.preview === 'off') return;
+    const ctx = { path: tab.path, language: tab.language, highlight: (code: string, language: string) => this.highlight(code, language) };
+    void this.previewPane.render(provider, this.view.state.doc.toString(), ctx, { reset: scrollTo !== undefined }).then(() => {
+      if (this.active !== tab || scrollTo === undefined) return;
+      if (scrollTo > 0) this.previewPane.el.scrollTop = scrollTo;
+      else this.syncPreviewScroll();
+    });
+  }
+
+  private syncPreviewScroll(): void {
+    if (!this.active || this.previewMode(this.active) !== 'side') return;
+    const from = this.view.scrollDOM;
+    const to = this.previewPane.el;
+    const range = from.scrollHeight - from.clientHeight;
+    if (range <= 0) return;
+    to.scrollTop = (from.scrollTop / range) * (to.scrollHeight - to.clientHeight);
+  }
+
+  /** Syntax-highlight a code sample as HTML with `tok-…` classes; null for an unknown language. */
+  private async highlight(code: string, language: string): Promise<string | null> {
+    const desc = this.findLanguage(language, false);
+    if (!desc) return null;
+    const support = await desc.load();
+    const tree = support.language.parser.parse(code);
+    let html = '';
+    let pos = 0;
+    highlightTree(tree, classHighlighter, (from, to, classes) => {
+      html += escapeHtml(code.slice(pos, from)) + `<span class="${classes}">${escapeHtml(code.slice(from, to))}</span>`;
+      pos = to;
+    });
+    return html + escapeHtml(code.slice(pos));
   }
 
   // ----- rendering ---------------------------------------------------------
@@ -695,7 +831,7 @@ export class Workbench {
   refreshStatus(): void {
     const tab = this.active;
     if (!tab) {
-      for (const item of [this.cursorItem, this.indentItem, this.eolItem, this.languageItem, this.noticeItem]) item.text = '';
+      for (const item of [this.cursorItem, this.indentItem, this.eolItem, this.languageItem, this.previewItem, this.noticeItem]) item.text = '';
       return;
     }
     const state = this.view.state;
@@ -710,6 +846,7 @@ export class Workbench {
     this.indentItem.text = tab.indent.insertSpaces ? `Spaces: ${tab.indent.tabSize}` : `Tab Size: ${tab.indent.tabSize}`;
     this.eolItem.text = tab.eol === '\n' ? 'LF' : 'CRLF';
     this.languageItem.text = tab.language;
+    this.previewItem.text = !this.previewProvider(tab) ? '' : tab.preview === 'off' ? 'Preview' : 'Hide Preview';
     this.noticeItem.text = tab.conflict ? 'Changed on disk' : tab.readOnly ? 'Read-only' : '';
   }
 

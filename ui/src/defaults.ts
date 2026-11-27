@@ -55,6 +55,8 @@ export const DEFAULT_KEYBINDINGS: KeybindingRule[] = [
   { key: 'ctrl+,', command: 'workbench.action.openSettingsJson' },
   { key: 'ctrl+k ctrl+s', command: 'workbench.action.openGlobalKeybindingsFile' },
   { key: 'ctrl+k m', command: 'workbench.action.editor.changeLanguageMode' },
+  { key: 'ctrl+shift+v', command: 'workbench.action.togglePreview' },
+  { key: 'ctrl+k v', command: 'workbench.action.togglePreviewToSide' },
 
   // Editing
   { key: 'ctrl+z', command: 'undo', when: E },
