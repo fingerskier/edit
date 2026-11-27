@@ -199,6 +199,10 @@ pub fn update_state(file: &Path, patch: Map<String, Value>, recents: &[RecentOp]
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
+    // The UI relies on both lists being there, in a brand-new file too.
+    for key in RECENT_LISTS {
+        recent_list(&mut state, key);
+    }
     for op in recents {
         match op {
             RecentOp::Add { list, path, max } => {
@@ -676,5 +680,13 @@ mod tests {
         assert!(!is_web_url("/usr/bin/true"));
         assert!(!is_web_url("javascript:alert(1)"));
         assert!(!is_web_url("https://example.com/\nfoo"));
+    }
+
+    #[test]
+    fn a_new_state_file_has_both_recent_lists() {
+        let file = tmp("fresh-state").join("state.json");
+        let state = update_state(&file, Map::new(), &[]).unwrap();
+        assert_eq!(state["recentFiles"], serde_json::json!([]));
+        assert_eq!(state["recentFolders"], serde_json::json!([]));
     }
 }

@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS = {
   'editor.lineNumbers': 'on' as 'on' | 'off',
   'files.autoSave': 'off' as 'off' | 'afterDelay',
   'files.autoSaveDelay': 1000,
+  'files.hotExit': true,
   'files.trimTrailingWhitespace': false,
   'files.insertFinalNewline': false,
   'files.exclude': ['.git', '.DS_Store'] as string[],

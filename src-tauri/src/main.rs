@@ -1,6 +1,7 @@
 // Hide the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backups;
 mod fsops;
 
 use fsops::{err, DirEntry, FileData, PluginSource, Stat, R};
@@ -43,6 +44,8 @@ struct AppState {
     /// Label of the window that last had focus: where `fedit <path>` opens.
     last_focused: Mutex<String>,
     next_window: AtomicUsize,
+    /// Where unsaved text is kept against a crash. None if it cannot be set up.
+    backups: std::sync::OnceLock<backups::Backups>,
 }
 
 #[derive(Serialize)]
@@ -293,10 +296,38 @@ async fn new_window(app: AppHandle, paths: Vec<String>) -> R<()> {
     open_window(&app, paths).map_err(err)
 }
 
+fn backups(state: &AppState) -> R<&backups::Backups> {
+    state.backups.get().ok_or_else(|| "backups are not available".to_string())
+}
+
+/// Keep a copy of a tab's unsaved text. `data` is the UI's own record of it.
+#[tauri::command]
+async fn backup_write(state: State<'_, AppState>, window: WebviewWindow, id: String, data: String) -> R<()> {
+    backups(&state)?.write(window.label(), &id, &data)
+}
+
+#[tauri::command]
+async fn backup_delete(state: State<'_, AppState>, window: WebviewWindow, id: String) -> R<()> {
+    backups(&state)?.delete(window.label(), &id)
+}
+
+/// Called by a window's UI as it starts: its earlier backups are void, and
+/// the first window to ask receives what a crashed run left behind.
+#[tauri::command]
+async fn backup_adopt(state: State<'_, AppState>, window: WebviewWindow) -> R<Vec<backups::Adopted>> {
+    let b = backups(&state)?;
+    b.clear(window.label());
+    Ok(b.adopt(window.label()))
+}
+
 /// Close the calling window, without asking: the UI has already dealt with
 /// unsaved changes. Closing the last window ends the app.
 #[tauri::command]
 fn close_window(app: AppHandle, window: WebviewWindow) {
+    // The UI saved or gave up its unsaved changes: nothing is left to recover.
+    if let Some(b) = app.state::<AppState>().backups.get() {
+        b.clear(window.label());
+    }
     if app.webview_windows().len() <= 1 {
         app.exit(0);
     } else {
@@ -385,8 +416,15 @@ fn main() {
             )])),
             last_focused: Mutex::new(MAIN.to_string()),
             next_window: AtomicUsize::new(2),
+            backups: std::sync::OnceLock::new(),
         })
         .setup(|app| {
+            // Only now is this the copy of the app that stays: a second
+            // launch has already handed its paths over and left.
+            match backups::Backups::open(&fsops::config_dir().join("backups")) {
+                Ok(b) => drop(app.state::<AppState>().backups.set(b)),
+                Err(e) => eprintln!("[fedit] unsaved text will not be backed up: {e}"),
+            }
             let handle = app.handle().clone();
             let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
                 if let Ok(event) = res {
@@ -440,6 +478,9 @@ fn main() {
             reveal_path,
             open_url,
             read_data_url,
+            backup_write,
+            backup_delete,
+            backup_adopt,
             read_plugins,
             watch_paths,
             pick_files,
@@ -469,6 +510,11 @@ fn main() {
             }
             // macOS delivers "open with" and file drops on the dock icon as an
             // event rather than as command-line arguments.
+            tauri::RunEvent::Exit => {
+                if let Some(b) = app.state::<AppState>().backups.get() {
+                    b.finish();
+                }
+            }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Opened { urls } => {
                 let paths = urls

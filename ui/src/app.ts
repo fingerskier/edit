@@ -8,6 +8,7 @@ import type { Palette } from './palette.ts';
 import type { StatusBar } from './statusbar.ts';
 import type { Workbench } from './workbench.ts';
 import type { Explorer } from './explorer.ts';
+import type { Backups } from './backups.ts';
 
 /** What is remembered between runs, stored in `<config>/state.json`. */
 export interface PersistedState {
@@ -42,6 +43,7 @@ export interface App {
   status: StatusBar;
   workbench: Workbench;
   explorer: Explorer;
+  backups: Backups;
   /** Persist `state` soon (debounced). */
   saveState(): void;
   addRecent(kind: 'file' | 'folder', path: string): void;

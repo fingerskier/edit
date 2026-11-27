@@ -22,6 +22,7 @@ import { errorText, escapeHtml, toast } from './ui.ts';
 import { formatKey, keyForCommand } from './keybindings.ts';
 import { PreviewRegistry, type PreviewMode, type PreviewProvider } from './preview.ts';
 import { PreviewPane } from './previewpane.ts';
+import type { BackupRecord } from './backups.ts';
 
 export interface Tab {
   id: number;
@@ -42,6 +43,8 @@ export interface Tab {
   /** Whether a rendered view is shown instead of (`full`) or beside (`side`) the text. */
   preview: PreviewMode;
   previewScroll: number;
+  /** Name of this tab's crash-recovery backup, when it was restored from one. */
+  backupId?: string;
 }
 
 const languageC = new Compartment();
@@ -136,6 +139,9 @@ export class Workbench {
         e.preventDefault();
         void this.close(tab);
       } else if (e.button === 0) {
+        // Without this the click itself takes the keyboard away from the
+        // editor again, right after the tab gave it focus.
+        e.preventDefault();
         this.activate(tab);
       }
     });
@@ -234,6 +240,45 @@ export class Workbench {
 
   isDirty(tab: Tab): boolean {
     return !this.stateOf(tab).doc.eq(tab.saved);
+  }
+
+  /** The tab's current document. The same object comes back until the text changes. */
+  docOf(tab: Tab): Text {
+    return this.stateOf(tab).doc;
+  }
+
+  /**
+   * Reopen a tab from a crash-recovery backup: the file as it is on disk with
+   * the unsaved text laid over it, so the tab is unsaved and undo leads back
+   * to what is on disk.
+   */
+  async restoreUnsaved(record: BackupRecord): Promise<Tab> {
+    let tab: Tab | null = null;
+    let onDisk = false;
+    if (record.path) {
+      tab = await this.openFile(record.path, { activate: false, quiet: true });
+      onDisk = tab !== null;
+      // Gone, or no longer text: keep the path only if nothing is in the way.
+      if (!tab) {
+        const kind = (await this.app.backend.stat(record.path).catch(() => null))?.kind;
+        if (kind === 'none') {
+          tab = this.addTab({ path: record.path, title: basename(record.path), content: '' });
+          this.app.syncWatches();
+        }
+      }
+    }
+    tab ??= this.addTab({ path: null, title: `Untitled-${++this.untitledCount}`, content: '' });
+    if (tab.readOnly) throw new Error('read-only');
+    const doc = this.stateOf(tab).doc;
+    if (doc.toString() !== record.content) {
+      this.update(tab, { changes: { from: 0, to: doc.length, insert: record.content } });
+    }
+    if (tab.eol !== record.eol) this.setEol(tab, record.eol);
+    // The file was changed by something else after these edits were made.
+    if (onDisk && record.mtime && tab.mtime !== record.mtime && this.isDirty(tab)) tab.conflict = true;
+    if (!tab.path && record.language !== 'Plain Text') void this.setLanguage(tab, record.language);
+    this.refreshChrome();
+    return tab;
   }
 
   textOf(tab: Tab): string {
@@ -836,6 +881,9 @@ export class Workbench {
 
   /** Redraw tabs, title and status. Coalesced: typing triggers this per keystroke. */
   refreshChrome(): void {
+    // Anything that changes a tab ends up here, so this is where backups
+    // follow. Before the redraw is coalesced: a hidden window does not redraw.
+    this.app.backups?.schedule();
     if (this.refreshTimer) return;
     this.refreshTimer = requestAnimationFrame(() => {
       this.refreshTimer = 0;

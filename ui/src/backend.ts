@@ -74,6 +74,15 @@ export interface Backend {
   pickFiles(dir?: string): Promise<string[]>;
   pickFolder(dir?: string): Promise<string | null>;
   pickSave(dir?: string, name?: string): Promise<string | null>;
+  /** Keep a copy of an unsaved tab against a crash; `data` is a BackupRecord as JSON. */
+  backupWrite(id: string, data: string): Promise<void>;
+  backupDelete(id: string): Promise<void>;
+  /**
+   * Called once as the window starts: drops this window's earlier backups and
+   * resolves those left behind by a run that ended unexpectedly, now owned by
+   * this window under the ids given.
+   */
+  backupAdopt(): Promise<{ id: string; data: string }[]>;
   setTitle(title: string): void;
   clipboardRead(): Promise<string>;
   clipboardWrite(text: string): Promise<void>;
@@ -120,6 +129,9 @@ async function createTauriBackend(): Promise<Backend> {
     pickFiles: (dir) => invoke('pick_files', { dir }),
     pickFolder: (dir) => invoke('pick_folder', { dir }),
     pickSave: (dir, name) => invoke('pick_save', { dir, name }),
+    backupWrite: (id, data) => invoke('backup_write', { id, data }),
+    backupDelete: (id) => invoke('backup_delete', { id }),
+    backupAdopt: () => invoke('backup_adopt'),
     setTitle: (title) => void invoke('set_title', { title }),
     clipboardRead: () => invoke('clipboard_read'),
     clipboardWrite: (text) => invoke('clipboard_write', { text }),

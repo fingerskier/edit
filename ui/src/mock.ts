@@ -15,6 +15,8 @@ interface Seed {
   paths?: string[];
   restore?: boolean;
   plugins?: PluginSource[];
+  /** Backups a crashed run left behind, handed to the window once. */
+  backups?: { id: string; data: string }[];
 }
 
 const DEFAULT_SEED: Seed = {
@@ -65,6 +67,8 @@ export function createMockBackend(): Backend {
   const mock = {
     fs,
     opened: [] as string[],
+    /** Crash-recovery backups currently held, by id. */
+    backups: {} as Record<string, string>,
     urls: [] as string[],
     images: [] as string[],
     revealed: [] as string[],
@@ -220,6 +224,15 @@ export function createMockBackend(): Backend {
     setTitle: (title) => {
       mock.title = title;
       document.title = title;
+    },
+    backupWrite: async (id, data) => void (mock.backups[id] = data),
+    backupDelete: async (id) => void delete mock.backups[id],
+    backupAdopt: async () => {
+      mock.backups = {};
+      if (sessionStorage.getItem('fedit.mock.adopted')) return [];
+      sessionStorage.setItem('fedit.mock.adopted', '1');
+      for (const b of seed.backups ?? []) mock.backups[b.id] = b.data;
+      return seed.backups ?? [];
     },
     clipboardRead: async () => mock.clipboard,
     clipboardWrite: async (text) => void (mock.clipboard = text),

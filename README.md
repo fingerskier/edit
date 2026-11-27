@@ -25,6 +25,8 @@ fedit ~/Projects/site            # …or a folder
   beside the text): it updates as you type, shows tables, task lists, images
   and highlighted code, and its links open in your browser or in Fedit.
   Plugins can add previews for other formats.
+- **Crash recovery**: text you have not saved, in new files too, comes back
+  if Fedit or the computer goes down.
 - **Remembers** recent files and folders (`Ctrl+R`) and restores the last
   session: folder, open tabs, expanded folders, sidebar, zoom.
 - **Non-text files** (images, PDFs, archives…) open in the system default app
@@ -160,6 +162,7 @@ Saving applies it immediately.
 | `editor.lineNumbers` | `"on"` | `"on"` or `"off"` |
 | `files.autoSave` | `"off"` | `"afterDelay"` to save automatically |
 | `files.autoSaveDelay` | `1000` | Milliseconds |
+| `files.hotExit` | `true` | Keep unsaved text safe from a crash (see below) |
 | `files.trimTrailingWhitespace` | `false` | On save |
 | `files.insertFinalNewline` | `false` | On save |
 | `files.exclude` | `[".git", ".DS_Store"]` | Names hidden from the tree |
@@ -175,6 +178,22 @@ Everything lives in one folder: `~/.config/fedit` on Linux and macOS
 settings.json      keybindings.json      state.json (recent files, session)
 plugins/           bin/ (downloaded app binaries)
 ```
+
+## Crash recovery
+
+About a second after you stop typing, Fedit puts a copy of each tab's unsaved
+text in `<config>/backups`. Saving or closing the tab removes the copy, and so
+does quitting, which still asks what to do with unsaved changes.
+
+If Fedit ends any other way (a crash, a kill, a power cut, logging out with it
+open), the next start reopens those tabs with their unsaved text, files that
+never had a name included, and says so. Nothing is written to your files: the
+tabs are unsaved, as they were, and undo returns a file to what is on disk. A
+file that something else changed in the meantime is marked **Changed on disk**,
+and saving asks before overwriting it.
+
+Set `"files.hotExit": false` to keep unsaved text out of the config folder;
+then a crash loses it.
 
 ## Preview
 

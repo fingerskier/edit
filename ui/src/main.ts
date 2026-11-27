@@ -9,6 +9,7 @@ import { foldAll, foldCode, unfoldAll, unfoldCode } from '@codemirror/language';
 import { findNext, findPrevious, openSearchPanel, selectNextOccurrence, selectSelectionMatches } from '@codemirror/search';
 import { DEFAULT_STATE, type App, type PersistedState } from './app.ts';
 import { createBackend } from './backend.ts';
+import { Backups } from './backups.ts';
 import { CommandRegistry } from './commands.ts';
 import { ContextKeys } from './context.ts';
 import { DEFAULT_KEYBINDINGS } from './defaults.ts';
@@ -99,8 +100,8 @@ async function boot(): Promise<void> {
     try {
       const saved = await backend.updateState(patch, ops);
       // Take in what other windows opened, keeping changes made meanwhile.
-      state.recentFiles = saved.recentFiles;
-      state.recentFolders = saved.recentFolders;
+      state.recentFiles = Array.isArray(saved.recentFiles) ? saved.recentFiles : [];
+      state.recentFolders = Array.isArray(saved.recentFolders) ? saved.recentFolders : [];
       applyRecentOps(state, recentOps);
     } catch (e) {
       recentOps.unshift(...ops);
@@ -180,6 +181,7 @@ async function boot(): Promise<void> {
     app.workbench.applySettings();
   });
 
+  app.backups = new Backups(app);
   app.workbench = new Workbench(app);
   app.explorer = new Explorer(app);
   const wb = app.workbench;
@@ -747,6 +749,8 @@ async function boot(): Promise<void> {
     const active = wb.tabs.find((t) => t.path === lastSession.active) ?? wb.tabs[0];
     if (active) wb.activate(active);
   }
+  await app.backups.restore();
+  app.events.on('settings:changed', () => app.backups.schedule());
   for (const s of cliStats) if (s.kind !== 'dir') await app.openPath(s.path);
 
   booted = true;

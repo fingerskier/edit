@@ -7,6 +7,8 @@ export interface Seed {
   /** False to start like a second window, which does not restore the session. */
   restore?: boolean;
   plugins?: { name: string; path: string; source?: string; error?: string }[];
+  /** Backups a crashed run left behind. */
+  backups?: { id: string; data: string }[];
 }
 
 export const FILES = {
