@@ -76,7 +76,9 @@ fedit plugin list          List plugins
 ```
 
 `fedit <path>` while Fedit is running opens the path in the window you used
-last; `fedit -n <path>` opens it in a new window instead. **File: New Window**
+last; `fedit -n <path>` opens it in a new window instead. Starting Fedit again
+with nothing to open (from the application menu, or a bare `fedit`) opens a
+new window too. **File: New Window**
 (`Ctrl+Shift+N`) opens an empty one. Each window has its own folder and tabs,
 and closing the last window ends the app. The first window is the one
 whose folder and tabs are remembered and reopened next time.

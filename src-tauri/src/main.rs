@@ -388,11 +388,13 @@ fn main() {
     let mut builder = tauri::Builder::default();
     // A second `fedit <path>` hands its paths to the running app and exits:
     // to the window last used, or with `--new-window` to a window of their own.
+    // A second start with nothing to open (the application menu, a bare
+    // `fedit`) asks for another editor, so it gets a new window too.
     if std::env::var_os("FEDIT_NEW_INSTANCE").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             let rest: Vec<String> = argv.into_iter().skip(1).collect();
             let paths = fsops::resolve_args(&rest, Path::new(&cwd));
-            if rest.iter().any(|a| a == "--new-window" || a == "-n") {
+            if paths.is_empty() || rest.iter().any(|a| a == "--new-window" || a == "-n") {
                 // Not from inside this callback: on Windows it runs in a
                 // window-message handler, where creating a webview deadlocks.
                 let app = app.clone();

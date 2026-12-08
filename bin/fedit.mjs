@@ -198,7 +198,9 @@ async function main() {
       ? await install({ fromSource: false })
       : await ensureBinary({ version, pkgRoot });
   // Keep an existing launcher pointing at the current binary after an upgrade.
-  if (launcherIsStale(binary)) {
+  // Not for a FEDIT_BINARY override: that is a one-off (a dev build, a test's
+  // stand-in) and must not become what the application menu starts.
+  if (!process.env.FEDIT_BINARY && launcherIsStale(binary)) {
     try {
       refreshLauncher(binary);
     } catch (e) {

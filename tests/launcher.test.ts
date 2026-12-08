@@ -16,6 +16,9 @@ import { quoteForCmd } from '../lib/proc.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const fedit = path.join(root, 'bin', 'fedit.mjs');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fedit-launcher-'));
+/** Environment for running the CLI against `home` alone: never the real config or application menu. */
+const isolated = (home: string, extra: Record<string, string> = {}) =>
+  ({ ...process.env, FEDIT_HOME: home, XDG_DATA_HOME: path.join(home, 'share'), ...extra });
 
 test('config directory follows the same rules as the app', () => {
   assert.equal(configDir({ FEDIT_HOME: '/x' }, 'linux', '/home/u'), '/x');
@@ -73,11 +76,14 @@ test('windows shell arguments keep paths with spaces in one piece', () => {
 
 test('an upgraded binary refreshes an existing launcher', { skip: process.platform !== 'linux' }, () => {
   const home = tmp();
-  const env = { ...process.env, FEDIT_HOME: home, XDG_DATA_HOME: path.join(home, 'share') };
+  const env = isolated(home);
   const entry = path.join(home, 'share', 'applications', 'fedit.desktop');
-  const fake = path.join(home, 'fedit-new');
+  const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  // The binary for this version, as a download would have left it.
+  const fake = cachedBinary(version, env);
+  fs.mkdirSync(path.dirname(fake), { recursive: true });
   fs.writeFileSync(fake, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const run = () => spawnSync(process.execPath, [fedit, 'x.txt'], { encoding: 'utf8', env: { ...env, FEDIT_BINARY: fake } });
+  const run = () => spawnSync(process.execPath, [fedit, 'x.txt'], { encoding: 'utf8', env });
 
   // No launcher installed: running the editor does not create one.
   assert.equal(run().status, 0);
@@ -90,6 +96,13 @@ test('an upgraded binary refreshes an existing launcher', { skip: process.platfo
   const stamp = fs.statSync(path.join(home, 'launcher.json')).mtimeMs;
   assert.equal(run().status, 0);
   assert.equal(fs.statSync(path.join(home, 'launcher.json')).mtimeMs, stamp, 'an up-to-date launcher is left alone');
+
+  // A one-off FEDIT_BINARY override (a dev build, a test) never becomes what the menu starts.
+  fs.rmSync(path.join(home, 'launcher.json'));
+  const other = path.join(home, 'fedit-dev');
+  fs.writeFileSync(other, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  assert.equal(spawnSync(process.execPath, [fedit, 'x.txt'], { encoding: 'utf8', env: { ...env, FEDIT_BINARY: other } }).status, 0);
+  assert.match(fs.readFileSync(entry, 'utf8'), new RegExp(`Exec="${fake}" %F`));
 });
 
 test('binary lookup: override, then cache', () => {
@@ -106,7 +119,7 @@ test('binary lookup: override, then cache', () => {
 
 test('cli: version, help, and plugin listing', () => {
   const home = tmp();
-  const run = (...args: string[]) => spawnSync(process.execPath, [fedit, ...args], { encoding: 'utf8', env: { ...process.env, FEDIT_HOME: home } });
+  const run = (...args: string[]) => spawnSync(process.execPath, [fedit, ...args], { encoding: 'utf8', env: isolated(home) });
   const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.equal(run('--version').stdout.trim(), version);
   assert.match(run('--help').stdout, /fedit plugin add/);
@@ -122,7 +135,7 @@ test('cli: a binary that fails at startup is reported, with its output', { skip:
   const home = tmp();
   const bad = path.join(home, 'bad');
   fs.writeFileSync(bad, '#!/bin/sh\necho "libwebkit missing" >&2\nexit 127\n', { mode: 0o755 });
-  const result = spawnSync(process.execPath, [fedit, 'x.txt'], { encoding: 'utf8', env: { ...process.env, FEDIT_HOME: home, FEDIT_BINARY: bad } });
+  const result = spawnSync(process.execPath, [fedit, 'x.txt'], { encoding: 'utf8', env: isolated(home, { FEDIT_BINARY: bad }) });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /exited at startup \(code 127\)/);
   assert.match(result.stderr, /libwebkit missing/);
@@ -134,7 +147,7 @@ test('cli: starts the app detached with absolute paths', { skip: process.platfor
   const fake = path.join(home, 'fake');
   fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > "${out}"\necho "$FEDIT_NEW_INSTANCE" >> "${out}"\n`, { mode: 0o755 });
   const result = spawnSync(process.execPath, [fedit, '--new-instance', 'rel.txt', '/abs/dir'], {
-    encoding: 'utf8', cwd: home, env: { ...process.env, FEDIT_HOME: home, FEDIT_BINARY: fake },
+    encoding: 'utf8', cwd: home, env: isolated(home, { FEDIT_BINARY: fake }),
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(out, 'utf8'), `${fs.realpathSync(home)}/rel.txt\n/abs/dir\n1\n`);
@@ -147,7 +160,7 @@ test('cli: --new-window is passed on to the app, which opens the paths in a new 
   fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > "${out}"\n`, { mode: 0o755 });
   for (const flag of ['--new-window', '-n']) {
     const result = spawnSync(process.execPath, [fedit, flag, 'rel.txt'], {
-      encoding: 'utf8', cwd: home, env: { ...process.env, FEDIT_HOME: home, FEDIT_BINARY: fake },
+      encoding: 'utf8', cwd: home, env: isolated(home, { FEDIT_BINARY: fake }),
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(fs.readFileSync(out, 'utf8'), `--new-window\n${fs.realpathSync(home)}/rel.txt\n`);
